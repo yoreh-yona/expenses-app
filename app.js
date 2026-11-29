@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '2.3.0';
+const VERSION = '2.3.1';
 const CUTOFF_DAY = 25;
 const HEB_MONTHS = ['ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר'];
 
@@ -191,7 +191,7 @@ function fillPeriodSelect(sel, value) {
 
 async function renderExpenses() {
   const cp = currentPeriod(), r = periodRange(cp);
-  $('hdrPeriod').textContent = 'דוח ' + periodLabel(cp);
+  $('hdrPeriod').textContent = 'דוח ' + periodLabel(cp) + (S.sentReports[cp] ? ' ✓ נשלח' : '');
   const cur = EXP.filter(e => e.period === cp);
   $('curRange').textContent = `${fmtDate(r.start)} – ${fmtDate(r.end)}`;
   $('curCount').textContent = `${cur.length} הוצאות`;
@@ -626,7 +626,7 @@ $('fSave').onclick = async () => {
   const removed = ash ? [...F.removed, ...F.receipts.filter(r => !r.isNew).map(r => r.id)] : F.removed;
   for (const id of removed) await DB.del('files', id);
   await DB.put('expenses', rec);
-  await loadExpenses(); syncNag(); scheduleLocalNags();
+  await loadExpenses(); scheduleLocalNags();
   if (isClothing(rec) && Number(S.clothingBudget) > 0) {
     const left = Number(S.clothingBudget) - clothingUsed(Number(rec.date.slice(0, 4)));
     if (left < 0) setTimeout(() => toast(`⚠️ תקציב הביגוד נוצל – חריגה של ${money(-left)}`, 4500), 2700);
@@ -638,7 +638,7 @@ $('fDelete').onclick = async () => {
   if (!confirm('למחוק את ההוצאה?')) return;
   const e = EXP.find(x => x.id === F.id);
   for (const id of e.receipts || []) await DB.del('files', id);
-  await DB.del('expenses', e.id); await loadExpenses(); syncNag(); scheduleLocalNags(); closeForm(); renderExpenses(); toast('נמחק');
+  await DB.del('expenses', e.id); await loadExpenses(); scheduleLocalNags(); closeForm(); renderExpenses(); toast('נמחק');
 };
 
 /* ---------------- report ---------------- */
@@ -683,7 +683,7 @@ async function renderReport() {
   $('repStatus').innerHTML = `<div class="muted">${fmtDate(r.start)} – ${fmtDate(r.end)} · הגשה עד ${fmtDate(r.end)}</div>` +
     (sent ? `<div class="banner ok" style="margin:8px 0 0">✓ נשלח ב-${new Date(sent.sentAt).toLocaleDateString('he-IL')} (${money(sent.total)})
       <a href="#" id="unsend">ביטול סימון</a></div>` : '');
-  const un = $('unsend'); if (un) un.onclick = async ev => { ev.preventDefault(); delete S.sentReports[repKey]; await saveSettingsObj(); syncNag(); scheduleLocalNags(); renderReport(); };
+  const un = $('unsend'); if (un) un.onclick = async ev => { ev.preventDefault(); delete S.sentReports[repKey]; await saveSettingsObj(); scheduleLocalNags(); renderReport(); };
   const sig = await DB.get('files', 'signature');
   const tpl = await DB.get('files', 'template');
   const checks = reportChecks(items);
@@ -903,23 +903,41 @@ function renderSend() {
   };
   $('cpEmail').onclick = async () => { try { await navigator.clipboard.writeText(S.acctEmail); toast('הכתובת הועתקה'); } catch { toast('העתקה נכשלה'); } };
   const em = $('doEmail');
-  if (em) em.onclick = async () => { try { await nativeEmail(OUT.files, subject, body); } catch (e) { alert('לא נמצאה אפליקציית מייל: ' + (e.message || e)); } };
+  if (em) em.onclick = async () => { await awaitSend(OUT.key); try { await nativeEmail(OUT.files, subject, body); } catch (e) { alert('לא נמצאה אפליקציית מייל: ' + (e.message || e)); } };
   const sh = $('doShare');
   if (sh && NATIVE) sh.onclick = async () => {
     try { await navigator.clipboard.writeText(S.acctEmail); } catch {}
+    await awaitSend(OUT.key);
     try { await nativeShare(OUT.files.map(f => ({blob: f, name: f.name})), subject, body); } catch (e) { if (!/cancel/i.test(String(e.message || e))) toast('השיתוף נכשל'); }
   };
   else if (sh) sh.onclick = async () => {
     try { await navigator.clipboard.writeText(S.acctEmail); } catch {}
+    await awaitSend(OUT.key);
     try { await navigator.share({files: OUT.files, title: subject, text: body}); toast('הכתובת הועתקה – הדבק בשדה "אל"', 4000); }
     catch (err) { if (err.name !== 'AbortError') toast('השיתוף נכשל – השתמש בהורדה'); }
   };
   if ($('doDownload')) $('doDownload').onclick = () => OUT.files.forEach((f, i) => setTimeout(() => downloadBlob(f, f.name), i * 600));
-  $('markSent').onclick = async () => {
-    const items = reportItems(OUT.key);
-    S.sentReports[OUT.key] = {sentAt: Date.now(), total: items.reduce((s, e) => s + Number(e.amount), 0), count: items.length};
-    await saveSettingsObj(); syncNag(true); scheduleLocalNags(); if (!closeLayer('review')) hideReview(); toast('הדוח סומן כנשלח ✓');
-  };
+  $('markSent').onclick = () => markReportSent(OUT.key);
+}
+async function markReportSent(key) {
+  const items = reportItems(key);
+  S.sentReports[key] = {sentAt: Date.now(), total: items.reduce((s, e) => s + Number(e.amount), 0), count: items.length};
+  delete S.awaitSend;
+  await saveSettingsObj(); scheduleLocalNags();
+  if ($('review').classList.contains('on') && !closeLayer('review')) hideReview();
+  renderExpenses(); toast('הדוח סומן כנשלח ✓');
+}
+// the mail app was opened with the report: remember it, so on return (even if Android closed the app meanwhile) we ask whether it was sent
+async function awaitSend(key) { S.awaitSend = {key, at: Date.now()}; await saveSettingsObj(); }
+let _askOpen = false;
+function askIfSent() {
+  const w = S.awaitSend;
+  if (!w || _askOpen || $('infoDlg').classList.contains('on')) return;
+  if (S.sentReports[w.key] || Date.now() - w.at > 3 * 864e5) { delete S.awaitSend; saveSettingsObj(); return; }
+  _askOpen = true;
+  const clear = async () => { _askOpen = false; delete S.awaitSend; await saveSettingsObj(); };
+  infoDialog(`הדוח של ${periodLabel(w.key)} נשלח?`, ['אם המייל יצא להנהלת החשבונות – סמן כנשלח, והתזכורות ייפסקו.'], '✓ כן, סמן כנשלח',
+    async () => { await clear(); await markReportSent(w.key); }, 'עוד לא', clear);
 }
 
 /* ---------------- settings ---------------- */
@@ -928,8 +946,8 @@ async function renderSettings() {
   $('sAcctEmail').value = S.acctEmail; $('sAcctName').value = S.acctName; $('sNotes').value = S.notes;
   $('sCloth').value = S.clothingBudget || '';
   renderClothSettings();
-  renderCats(); renderTiers(); renderNag(); renderLnag();
-  $('nagCard').classList.toggle('hidden', NATIVE); $('lnagCard').classList.toggle('hidden', !NATIVE);
+  renderCats(); renderTiers(); renderLnag();
+  $('lnagCard').classList.toggle('hidden', !NATIVE);
   await renderSigTpl();
   try {
     const est = await navigator.storage.estimate(); const p = await navigator.storage.persisted?.();
@@ -1096,94 +1114,12 @@ $('btnIcs').onclick = () => {
   downloadBlob(new Blob([ics], {type: 'text/calendar'}), 'expenses-reminder.ics');
 };
 
-/* ---------------- push reminders (Web Push sent by a scheduled GitHub Action) ---------------- */
+/* ---------------- report reminders ---------------- */
 const REPO = (() => {
   const m = location.hostname.match(/^([^.]+)\.github\.io$/), r = location.pathname.split('/').filter(Boolean)[0];
   return m && r ? {owner: m[1], repo: r} : {owner: 'yoreh-yona', repo: 'expenses-app'};
 })();
-const b64u = buf => { let s = ''; new Uint8Array(buf).forEach(c => s += String.fromCharCode(c)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
-const unb64u = s => { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; const b = atob(s); return Uint8Array.from(b, c => c.charCodeAt(0)); };
-async function gh(path, method, body) {
-  const r = await fetch(`https://api.github.com/repos/${REPO.owner}/${REPO.repo}${path}`, {
-    method, headers: {Authorization: 'Bearer ' + S.ghToken, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json'},
-    body: body ? JSON.stringify(body) : undefined
-  });
-  return r;
-}
-async function ghVar(name, value) {
-  let r = await gh(`/actions/variables/${name}`, 'PATCH', {name, value});
-  if (r.status === 404) r = await gh('/actions/variables', 'POST', {name, value});
-  if (!r.ok) throw new Error(r.status === 401 ? 'המפתח לא תקין או שפג תוקפו' : r.status === 403 ? 'למפתח אין הרשאת Variables' : `GitHub ${r.status}`);
-}
-async function vapidKeys() {
-  const have = (await DB.get('kv', 'vapid'))?.v; if (have) return have;
-  const kp = await crypto.subtle.generateKey({name: 'ECDSA', namedCurve: 'P-256'}, true, ['sign', 'verify']);
-  const k = {pub: b64u(await crypto.subtle.exportKey('raw', kp.publicKey)), priv: (await crypto.subtle.exportKey('jwk', kp.privateKey)).d};
-  await DB.put('kv', {k: 'vapid', v: k}); return k;
-}
 const pendingPeriods = () => [...new Set(EXP.filter(e => !isAshal(e)).map(e => e.period))].filter(p => !S.sentReports[p]).sort();
-let _nagT;
-function syncNag(now) {
-  if (!S.nag?.on || !S.ghToken) return;
-  clearTimeout(_nagT);
-  _nagT = setTimeout(async () => {
-    try { await ghVar('NAG_STATE', JSON.stringify({pending: pendingPeriods(), updated: new Date().toISOString()})); S.nag.dirty = false; S.nag.synced = Date.now(); }
-    catch (e) { console.warn('nag sync', e); S.nag.dirty = true; S.nag.err = e.message; }
-    await saveSettingsObj(); renderNag();
-  }, now ? 0 : 1500);
-}
-async function enableNag(silent) {
-  const tok = $('nagToken').value.trim() || S.ghToken;
-  if (!tok) throw new Error('יש להדביק מפתח GitHub');
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error('הדפדפן לא תומך בהתראות. פתח את האפליקציה מהאייקון במסך הבית.');
-  const perm = await Notification.requestPermission();
-  if (perm !== 'granted') throw new Error('ההרשאה להתראות נחסמה – אפשר אותה בהגדרות האפליקציה בטלפון');
-  S.ghToken = tok;
-  const reg = await navigator.serviceWorker.ready, k = await vapidKeys();
-  let sub = await reg.pushManager.getSubscription();
-  if (sub && sub.options?.applicationServerKey && b64u(sub.options.applicationServerKey) !== k.pub) { await sub.unsubscribe(); sub = null; }
-  if (!sub) sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: unb64u(k.pub)});
-  const interval = Number($('nagInterval').value) || 2;
-  await ghVar('NAG_CONFIG', JSON.stringify({sub: sub.toJSON(), vapidPublic: k.pub, vapidPrivate: k.priv, interval, startHour: 9, endHour: 21}));
-  S.nag = {on: true, interval, at: Date.now()};
-  await saveSettingsObj(); $('nagToken').value = ''; syncNag(true);
-  if (!silent) toast('ההתראות הופעלו ✓');
-}
-async function disableNag() {
-  try { if (S.ghToken) await ghVar('NAG_CONFIG', 'null'); } catch (e) { console.warn(e); }
-  try { const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } catch {}
-  S.nag = {on: false}; await saveSettingsObj(); renderNag(); toast('ההתראות כובו');
-}
-function renderNag() {
-  if (!$('nagStatus')) return;
-  const n = S.nag || {}, perm = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
-  $('nagInterval').value = String(n.interval || 2);
-  const pend = pendingPeriods();
-  $('nagStatus').innerHTML = n.on
-    ? `<div class="banner ok" style="margin:8px 0">🔔 פעיל · כל ${n.interval === 1 ? 'שעה' : n.interval + ' שעות'} מ-09:00 עד 21:00` +
-      `${pend.length ? `<br>ממתין להגשה: ${pend.map(periodLabel).join(', ')}` : '<br>אין דוח ממתין'}` +
-      `${n.dirty ? `<br>⚠️ סנכרון אחרון נכשל (${esc(n.err || '')}) – ינוסה שוב` : ''}${perm !== 'granted' ? '<br>⚠️ ההרשאה להתראות בוטלה בטלפון' : ''}</div>`
-    : '<div class="muted" style="margin:8px 0">כבוי</div>';
-  $('nagSetup').classList.toggle('hidden', !!n.on);
-  $('btnNagOn').textContent = n.on ? 'עדכון' : '🔔 הפעלת התראות';
-  $('btnNagTest').disabled = $('btnNagOff').disabled = !n.on;
-}
-$('btnNagOn').onclick = async () => {
-  spin(true, 'מפעיל התראות…');
-  try { await enableNag(); } catch (e) { console.error(e); alert(e.message); }
-  spin(false); renderNag();
-};
-$('nagInterval').onchange = async () => { if (S.nag?.on) { try { await enableNag(true); toast('התדירות עודכנה'); } catch (e) { alert(e.message); } renderNag(); } };
-$('btnNagOff').onclick = () => { if (confirm('לכבות את התראות ההגשה?')) disableNag(); };
-$('btnNagTest').onclick = async () => {
-  spin(true, 'שולח בדיקה…');
-  try {
-    const r = await gh('/actions/workflows/nag.yml/dispatches', 'POST', {ref: 'main', inputs: {test: true}});
-    if (r.status !== 204) throw new Error(r.status === 403 ? 'למפתח אין הרשאת Actions (Read and write)' : `GitHub ${r.status}`);
-    toast('נשלח – ההתראה תגיע תוך כדקה', 4000);
-  } catch (e) { alert(e.message); }
-  spin(false);
-};
 navigator.serviceWorker?.addEventListener('message', ev => { if (ev.data?.go === 'report') goTab('report'); });
 
 /* ---------------- Android app (Capacitor) ---------------- */
@@ -1221,6 +1157,7 @@ async function scheduleLocalNags(force) {
     if (perm.display !== 'granted') perm = await NP.LocalNotifications.requestPermissions();
     if (perm.display !== 'granted') { cfg.denied = true; renderLnag(); return; }
     cfg.denied = false;
+    try { cfg.exact = (await NP.LocalNotifications.checkExactNotificationSetting()).exact_alarm !== 'denied'; } catch { cfg.exact = true; }
     const now = Date.now(), list = [];
     if (periods.length) {
       const every = Math.max(1, cfg.interval || 2), times = new Map();
@@ -1269,13 +1206,14 @@ function renderLnag() {
   $('lnagOn').checked = c.on !== false; $('lnagInterval').value = String(c.interval || 2); $('lnagCloth').checked = c.cloth !== false;
   $('lnagStatus').innerHTML = c.on === false ? '<div class="muted" style="margin:8px 0">כבוי</div>'
     : c.denied ? '<div class="banner" style="margin:8px 0">⚠️ אין הרשאה להתראות – אפשר אותה בהגדרות האפליקציה בטלפון</div>'
+    : c.exact === false ? '<div class="banner" style="margin:8px 0">⚠️ ההתראות עלולות להגיע באיחור: חסרה ההרשאה "שעונים מעוררים ותזכורות". לחץ "דיוק בשעה ⏰" והפעל אותה.</div>'
     : `<div class="banner ok" style="margin:8px 0">🔔 ${pend.length ? `ממתין להגשה: ${pend.map(periodLabel).join(', ')}` : 'אין דוח ממתין'}` +
       `${c.next ? `<br>התראה הבאה: ${new Date(c.next).toLocaleString('he-IL', {weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'})}` : ''}</div>`;
 }
 if (NATIVE) {
   NP.LocalNotifications.createChannel({id: LN_CHANNEL, name: 'תזכורות הגשת דוח', description: 'מה-25 לחודש עד שהדוח נשלח', importance: 4, visibility: 1, vibration: true}).catch(() => {});
   NP.LocalNotifications.addListener('localNotificationActionPerformed', ev => goTab(ev?.notification?.extra?.go === 'expenses' ? 'expenses' : 'report'));
-  NP.App.addListener('resume', () => { renderExpenses(); checkAppUpdate(); });
+  NP.App.addListener('resume', () => { renderExpenses(); checkAppUpdate(); scheduleLocalNags(); setTimeout(askIfSent, 400); });
 }
 $('lnagCloth').onchange = () => { S.lnag = Object.assign(S.lnag || {}, {cloth: $('lnagCloth').checked}); scheduleLocalNags(true); };
 $('lnagOn').onchange = () => { S.lnag = Object.assign(S.lnag || {}, {on: $('lnagOn').checked}); scheduleLocalNags(true); };
@@ -1288,7 +1226,7 @@ $('lnagTest').onclick = async () => {
     toast('ההתראה תגיע בעוד 5 שניות – אפשר לסגור את האפליקציה', 4000);
   } catch (e) { alert(e.message || e); }
 };
-$('lnagExact').onclick = async () => { try { await NP.LocalNotifications.changeExactNotificationSetting(); } catch (e) { toast('לא נתמך במכשיר זה'); } };
+$('lnagExact').onclick = async () => { try { await NP.LocalNotifications.changeExactNotificationSetting(); } catch (e) { toast('לא נתמך במכשיר זה'); } scheduleLocalNags(); };
 
 // new APK available? (GitHub release) – banner always, dialog at most every 6 hours per version
 const vcmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0; };
@@ -1311,13 +1249,14 @@ async function checkAppUpdate() {
     }
   } catch {}
 }
-function infoDialog(title, lines, okText, onOk) {
+function infoDialog(title, lines, okText, onOk, laterText, onLater) {
   $('infoTitle').textContent = title;
   $('infoBody').innerHTML = lines.length ? `<ul style="padding-inline-start:18px;margin:0;line-height:1.6">${lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : '';
   $('infoOk').textContent = okText || 'הבנתי';
   $('infoLater').classList.toggle('hidden', !onOk);
   $('infoOk').onclick = () => { $('infoDlg').classList.remove('on'); if (onOk) onOk(); };
-  $('infoLater').onclick = () => $('infoDlg').classList.remove('on');
+  $('infoLater').textContent = laterText || 'אחר כך';
+  $('infoLater').onclick = () => { $('infoDlg').classList.remove('on'); if (onLater) onLater(); };
   $('infoDlg').classList.add('on');
 }
 // after an update: show what's new once
@@ -1340,9 +1279,10 @@ async function whatsNew() {
     await DB.open(); await loadSettings(); await loadExpenses();
     try { await navigator.storage?.persist?.(); } catch {}
     renderExpenses();
-    if (S.nag?.on) syncNag(true);
     if (NATIVE) { scheduleLocalNags(); checkAppUpdate(); }
     setTimeout(whatsNew, 600);
+    setTimeout(askIfSent, 900);
+    if (!NATIVE) document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(askIfSent, 400); });
     if (location.hash === '#report') { history.replaceState(history.state, '', location.pathname); goTab('report'); }
     if (!S.name) setTimeout(() => toast('ברוך הבא! התחל בהגדרות: שם, מייל הנה"ח וחתימה', 4500), 400);
   } catch (err) { console.error(err); document.body.insertAdjacentHTML('afterbegin', `<div class="banner">שגיאה בטעינת האחסון: ${esc(err.message)}</div>`); }
