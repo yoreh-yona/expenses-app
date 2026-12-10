@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '2.3.1';
+const VERSION = '2.3.2';
 const CUTOFF_DAY = 25;
 const HEB_MONTHS = ['ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר'];
 
@@ -82,6 +82,33 @@ function toast(msg, ms = 2600) {
 }
 function spin(on, txt) { $('spinTxt').textContent = txt || 'מכין…'; $('spin').classList.toggle('on', on); }
 
+/* PDF receipts: render the pages to an image so they can be seen like photos (original PDF is kept for the receipts file) */
+async function pdfPreviewBlob(pdfBlob) {
+  const lib = window.pdfjsLib;
+  lib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
+  const doc = await lib.getDocument({data: new Uint8Array(await pdfBlob.arrayBuffer()), isEvalSupported: false}).promise;
+  const pages = [], W = 1400, GAP = 16;
+  for (let i = 1; i <= Math.min(doc.numPages, 4); i++) {
+    const page = await doc.getPage(i), vp1 = page.getViewport({scale: 1}), vp = page.getViewport({scale: W / vp1.width});
+    const c = ImgProc.mkCanvas(Math.round(vp.width), Math.round(vp.height)), x = c.getContext('2d');
+    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    await page.render({canvasContext: x, viewport: vp}).promise;
+    pages.push(c);
+  }
+  const H = pages.reduce((t, c) => t + c.height, 0) + GAP * (pages.length - 1);
+  const out = ImgProc.mkCanvas(W, H), ox = out.getContext('2d');
+  ox.fillStyle = '#9aa3ad'; ox.fillRect(0, 0, W, H);
+  let y = 0; for (const c of pages) { ox.drawImage(c, 0, y); y += c.height + GAP; }
+  try { doc.destroy(); } catch {}
+  return canvasBlob(out, 'image/jpeg', 0.85);
+}
+// preview image for a stored PDF receipt (made once, then kept in the database)
+async function pdfPreviewFor(id) {
+  const f = await DB.get('files', id); if (!f) return null;
+  if (f.type !== 'application/pdf') return f.blob;
+  if (f.preview) return f.preview;
+  try { f.preview = await pdfPreviewBlob(f.blob); await DB.put('files', f); return f.preview; } catch (e) { console.warn('pdf preview', e); return null; }
+}
 const urlCache = new Map();
 async function fileURL(id) {
   if (urlCache.has(id)) return urlCache.get(id);
@@ -232,7 +259,11 @@ async function renderExpenses() {
     const id = th.dataset.f; if (!id) continue;
     const f = await DB.get('files', id);
     if (f && f.type.startsWith('image/')) th.style.backgroundImage = `url(${await fileURL(id)})`;
-    else if (f) th.textContent = 'PDF';
+    else if (f) {
+      th.innerHTML = '<span class="pdfbadge">PDF</span>';
+      const pv = await pdfPreviewFor(id);
+      if (pv) { th.style.backgroundImage = `url(${URL.createObjectURL(pv)})`; th.style.backgroundPosition = 'center top'; }
+    }
   }
 }
 let listKey = null;
@@ -255,7 +286,7 @@ async function openForm(e) {
   $('fHours').value = e?.hours || '';
   $('fDesc').value = e?.description || '';
   $('fDelete').classList.toggle('hidden', !e);
-  if (e?.receipts) for (const rid of e.receipts) { const f = await DB.get('files', rid); if (f) F.receipts.push({id: rid, blob: f.blob, type: f.type, orig: f.orig || (f.type.startsWith('image/') ? f.blob : null), edit: normEdit(f.edit)}); }
+  if (e?.receipts) for (const rid of e.receipts) { const f = await DB.get('files', rid); if (f) F.receipts.push({id: rid, blob: f.blob, type: f.type, preview: f.type === 'application/pdf' ? await pdfPreviewFor(rid) : null, orig: f.orig || (f.type.startsWith('image/') ? f.blob : null), edit: normEdit(f.edit)}); }
   if (e && S.sentReports[e.period]) toast('שים לב: ההוצאה שייכת לדוח שכבר נשלח');
   $('fScanMode').value = S.scanMode || 'color';
   onCatChange(); renderFormReceipts();
@@ -344,7 +375,10 @@ async function addReceiptFiles(fileList, input) {
   const mode = $('fScanMode').value; S.scanMode = mode; saveSettingsObj();
   try {
     for (const f of files) {
-      if (f.type === 'application/pdf') F.receipts.push({id: uid(), blob: f, type: 'application/pdf', isNew: true});
+      if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) {
+        let preview = null; try { preview = await pdfPreviewBlob(f); } catch (e) { console.warn('pdf preview', e); }
+        F.receipts.push({id: uid(), blob: new Blob([f], {type: 'application/pdf'}), type: 'application/pdf', preview, isNew: true});
+      }
       else if (f.type.startsWith('image/') || /\.(heic|heif)$/i.test(f.name)) {
         const orig = await normalizeOrig(f);
         const edit = {rot: 0, angle: 0, crop: null, mode};
@@ -393,11 +427,12 @@ async function renderReceipt(orig, edit) {
 
 function renderFormReceipts() {
   const box = $('fReceipts');
-  box.innerHTML = F.receipts.map((r, i) => `<div class="rc" data-i="${i}">${r.type === 'application/pdf' ? 'PDF' : ''}
+  box.innerHTML = F.receipts.map((r, i) => `<div class="rc" data-i="${i}">${r.type === 'application/pdf' ? '<span class="pdfbadge">PDF</span>' : ''}
      <button class="del" data-i="${i}">✕</button></div>`).join('');
   box.querySelectorAll('.rc').forEach(el => {
     const r = F.receipts[el.dataset.i];
-    if (r.type.startsWith('image/')) { el.style.backgroundImage = `url(${URL.createObjectURL(r.blob)})`; el.onclick = () => openViewer(+el.dataset.i); }
+    const shown = r.type === 'application/pdf' ? r.preview : r.blob;
+    if (shown) { el.style.backgroundImage = `url(${URL.createObjectURL(shown)})`; if (r.type === 'application/pdf') el.style.backgroundPosition = 'center top'; el.onclick = () => openViewer(+el.dataset.i, null, r.type === 'application/pdf' ? 'חשבונית PDF' : 'קבלה'); }
   });
   box.querySelectorAll('.del').forEach(b => b.onclick = ev => {
     ev.stopPropagation();
@@ -426,7 +461,7 @@ function syncModes() {
 }
 async function vShow() {
   const img = $('vImg'); const r = vRec();
-  await new Promise(res => { img.onload = res; img.onerror = res; img.src = URL.createObjectURL(r.blob); setTimeout(res, 1500); });
+  await new Promise(res => { img.onload = res; img.onerror = res; img.src = URL.createObjectURL(r.type === 'application/pdf' && r.preview ? r.preview : r.blob); setTimeout(res, 1500); });
   vFit();
 }
 function vFit() {
@@ -622,7 +657,7 @@ $('fSave').onclick = async () => {
     amount: Math.round(amount * 100) / 100, hours, description: $('fDesc').value.trim(),
     receipts: ash ? [] : F.receipts.map(r => r.id), createdAt: old?.createdAt || Date.now(), updatedAt: Date.now()
   };
-  for (const r of F.receipts) if (r.isNew && !ash) await DB.put('files', {id: r.id, blob: r.blob, type: r.type, orig: r.orig || null, edit: r.edit || null});
+  for (const r of F.receipts) if (r.isNew && !ash) await DB.put('files', {id: r.id, blob: r.blob, type: r.type, preview: r.preview || null, orig: r.orig || null, edit: r.edit || null});
   const removed = ash ? [...F.removed, ...F.receipts.filter(r => !r.isNew).map(r => r.id)] : F.removed;
   for (const id of removed) await DB.del('files', id);
   await DB.put('expenses', rec);
@@ -732,10 +767,11 @@ async function openReview() {
   const gal = $('rvGal'); const cells = [];
   for (const e of items) for (const id of e.receipts || []) {
     const f = await DB.get('files', id); if (!f) continue;
-    cells.push(f.type.startsWith('image/') ? `<div data-f="${id}" style="background-image:url(${await fileURL(id)})"><span>#${e.index}</span></div>` : `<div>PDF<span>#${e.index}</span></div>`);
+    if (f.type.startsWith('image/')) cells.push(`<div data-f="${id}" style="background-image:url(${await fileURL(id)})"><span>#${e.index}</span></div>`);
+    else { const pv = await pdfPreviewFor(id); cells.push(`<div data-f="${id}" style="${pv ? `background-image:url(${URL.createObjectURL(pv)});background-position:center top` : ''}"><b class="pdfbadge">PDF</b><span>#${e.index}</span></div>`); }
   }
   gal.innerHTML = cells.join('') || '<div class="muted" style="grid-column:1/-1">אין קבלות</div>';
-  gal.querySelectorAll('[data-f]').forEach(el => el.onclick = async () => { const f = await DB.get('files', el.dataset.f); if (f) openViewer(-1, {blob: f.blob}); });
+  gal.querySelectorAll('[data-f]').forEach(el => el.onclick = async () => { const b = await pdfPreviewFor(el.dataset.f); if (b) openViewer(-1, {blob: b}, 'קבלה'); });
   $('rvOk').onchange = () => $('rvSign').disabled = !$('rvOk').checked;
   $('rvDraft').onclick = async () => {
     spin(true, 'מכין טיוטה…');
