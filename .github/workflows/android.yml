@@ -29,7 +29,7 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           rm -rf www && mkdir www
-          cp -r ../index.html ../app.js ../imgproc.js ../xlsx-fill.js ../manifest.json ../whatsnew.json ../vendor ../icons www/
+          cp -r ../index.html ../app.js ../imgproc.js ../xlsx-fill.js ../docx-form.js ../manifest.json ../whatsnew.json ../vendor ../icons www/
           npx cap sync android
       - name: Build signed APK
         working-directory: android-app/android

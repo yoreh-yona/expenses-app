@@ -161,6 +161,7 @@ code{background:#eef1f5;padding:1px 5px;border-radius:5px;font-size:12px;directi
     <div class="card" id="repSummary"></div>
     <div id="repAshal"></div>
     <button class="btn block" id="btnReview">עיון בדוח ואישור ←</button>
+    <div class="card" id="kmCard" style="margin-top:16px"></div>
   </section>
 
   <!-- SETTINGS -->
@@ -197,6 +198,19 @@ code{background:#eef1f5;padding:1px 5px;border-radius:5px;font-size:12px;directi
       <div id="sClothStatus" class="muted" style="margin-top:6px"></div>
     </div>
     <div class="card">
+      <h2>רכב ודוח ק"מ שנתי 🚗</h2>
+      <div class="row">
+        <div><label>סוג הרכב</label><input id="sCarType"></div>
+        <div><label>מספר הרכב</label><input id="sCarPlate" dir="ltr"></div>
+      </div>
+      <label>טופס "קריאת מד קילומטר לסוף שנה" (Word)</label>
+      <div id="kmTplStatus" class="muted"></div>
+      <button class="btn sec block" id="btnKmTpl">העלאת טופס Word</button>
+      <input type="file" id="kmTplFile" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="hidden">
+      <label>מייל לשליחת דוח הק"מ (ריק = מייל הנהלת החשבונות)</label><input id="sKmEmail" type="email" dir="ltr">
+      <div class="muted" style="margin-top:6px">הטופס של שנה אחת משמש גם לשנים הבאות – התאריכים והשנה מתעדכנים אוטומטית. תזכורת מגיעה ב-31.12 ובתחילת ינואר, עד שהדוח מסומן "נשלח" (רק אם הוגדר רכב).</div>
+    </div>
+    <div class="card">
       <h2>קובץ הדוח של הנהלת החשבונות</h2>
       <div id="tplStatus" class="muted"></div>
       <div class="row" style="margin-top:8px">
@@ -225,6 +239,7 @@ code{background:#eef1f5;padding:1px 5px;border-radius:5px;font-size:12px;directi
       <label>תדירות</label>
       <select id="lnagInterval"><option value="1">כל שעה</option><option value="2">כל שעתיים</option><option value="3">כל 3 שעות</option></select>
       <label style="display:flex;align-items:center;color:var(--ink);font-size:15px;margin-top:10px"><input type="checkbox" id="lnagCloth" checked>תזכורת ניצול תקציב ביגוד (בדצמבר, פעם בשבוע, אם נשארה יתרה)</label>
+      <label style="display:flex;align-items:center;color:var(--ink);font-size:15px;margin-top:6px"><input type="checkbox" id="lnagKm" checked>תזכורת דוח ק"מ שנתי (31.12 ותחילת ינואר)</label>
       <div class="row" style="margin-top:10px"><button class="btn sec" id="lnagTest">התראת בדיקה</button><button class="btn sec" id="lnagExact">דיוק בשעה ⏰</button></div>
       <div class="muted" style="margin-top:8px">אם ההתראות מאחרות: הגדרות הטלפון ← אפליקציות ← הוצאות ← סוללה ← "ללא הגבלה".</div>
     </div>
@@ -366,6 +381,7 @@ code{background:#eef1f5;padding:1px 5px;border-radius:5px;font-size:12px;directi
 <script src="vendor/pizzip.min.js"></script>
 <script src="vendor/exceljs.min.js"></script>
 <script src="xlsx-fill.js"></script>
+<script src="docx-form.js"></script>
 <script src="imgproc.js"></script>
 <script src="vendor/pdf-lib.min.js"></script>
 <script src="vendor/pdf.min.js"></script>

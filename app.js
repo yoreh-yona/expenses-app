@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '2.3.2';
+const VERSION = '2.4.0';
 const CUTOFF_DAY = 25;
 const HEB_MONTHS = ['ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר'];
 
@@ -234,7 +234,10 @@ async function renderExpenses() {
   const cs = clothingStatus();
   if (cs.budget > 0 && new Date().getMonth() === 11 && cs.left > 0)
     rem += `<div class="banner">👕 נותרו ${money(cs.left)} בתקציב הביגוד של ${cs.year} – כדאי לנצל עד סוף השנה.</div>`;
+  if (kmHasCar() && kmDueWindow() && !kmSentFor(kmYear()))
+    rem += `<div class="banner">🚗 זמן לדווח קריאת מד ק"מ לסוף שנת ${kmYear()}. <a href="#" id="goKm">למילוי ←</a></div>`;
   $('remind').innerHTML = rem;
+  const gk = $('goKm'); if (gk) gk.onclick = ev => { ev.preventDefault(); goTab('report'); setTimeout(openKm, 300); };
   $('clothCard').classList.toggle('hidden', !(cs.budget > 0));
   if (cs.budget > 0) $('clothCard').innerHTML = `<div class="sum"><div><div class="muted">תקציב ביגוד ${cs.year}</div>
     <div style="font-weight:600">נוצל ${money(cs.used)} מתוך ${money(cs.budget)}</div></div>
@@ -731,6 +734,7 @@ async function renderReport() {
       byCategory(items).map(c => `<tr><td>${esc(c.name)}</td><td>${c.count}</td><td>${num2(c.sum)}</td></tr>`).join('') +
       `</tbody><tfoot><tr><td>סה"כ</td><td>${items.length}</td><td>${num2(total)}</td></tr></tfoot></table>` : '<div class="empty">אין הוצאות לדוח</div>');
   $('repAshal').innerHTML = ashalHtml(repKey);
+  renderKmCard();
   $('btnReview').disabled = checks.some(c => c[0] === 'bad');
 }
 $('repPeriod').onchange = () => { repKey = $('repPeriod').value; renderReport(); };
@@ -976,11 +980,149 @@ function askIfSent() {
     async () => { await clear(); await markReportSent(w.key); }, 'עוד לא', clear);
 }
 
+/* ---------------- yearly odometer report (קריאת מד ק"מ לסוף שנה) ---------------- */
+const kmYear = () => { const d = new Date(); return d.getMonth() === 0 ? d.getFullYear() - 1 : d.getFullYear(); }; // in January we still report last year's 31.12
+const kmHasCar = () => !!(S.car && (S.car.plate || S.car.type));
+const kmSentFor = y => (S.kmSent || {})[y];
+function kmDueWindow() { const d = new Date(); return (d.getMonth() === 11 && d.getDate() >= 28) || d.getMonth() === 0; }
+async function renderKmCard() {
+  const y = kmYear(), sent = kmSentFor(y), tpl = await DB.get('files', 'kmTemplate');
+  $('kmCard').innerHTML = `<h2>🚗 קריאת מד ק"מ לסוף שנה – ${y}</h2>
+    <div class="muted">דיווח שנתי לפי הוראת מס הכנסה, נכון ל-31.12.${y}.</div>
+    ${sent ? `<div class="banner ok" style="margin:8px 0 0">✓ נשלח ב-${new Date(sent.at).toLocaleDateString('he-IL')} · ${Number(sent.km).toLocaleString('he-IL')} ק"מ <a href="#" id="kmUnsend">ביטול סימון</a></div>` : ''}
+    ${tpl ? '' : '<div class="banner" style="margin:8px 0 0">⛔ חסר טופס הוורד של הנהלת החשבונות (הגדרות ← רכב ודוח ק"מ)</div>'}
+    <button class="btn ${sent ? 'sec' : ''} block" id="kmOpen" ${tpl ? '' : 'disabled'}>${sent ? 'מילוי מחדש' : 'מילוי הדוח ←'}</button>`;
+  $('kmOpen').onclick = openKm;
+  const u = $('kmUnsend'); if (u) u.onclick = async ev => { ev.preventDefault(); delete S.kmSent[y]; await saveSettingsObj(); scheduleLocalNags(); renderKmCard(); };
+}
+let KM = null; // {year, photo:Blob|null, pdf}
+async function openKm() {
+  const y = kmYear(), c = S.car || {};
+  KM = {year: y, photo: null};
+  $('rvTitle').textContent = `דוח ק"מ שנתי – ${y}`;
+  $('rvBody').innerHTML = `
+  <div class="card">
+    <label>קריאת מד ק"מ</label><input id="kmKm" type="number" inputmode="numeric" placeholder="לדוגמה 84512" value="${esc(kmSentFor(y)?.km || '')}">
+    <label>תאריך הקריאה</label><input id="kmDate" dir="ltr" value="31.12.${String(y).slice(-2)}">
+    <div class="row">
+      <div><label>סוג הרכב</label><input id="kmType" value="${esc(c.type || '')}"></div>
+      <div><label>מספר הרכב</label><input id="kmPlate" dir="ltr" value="${esc(c.plate || '')}"></div>
+    </div>
+    <div class="row">
+      <div><label>שם מחזיק הרכב</label><input id="kmHolder" value="${esc(c.holder || S.name || '')}"></div>
+      <div><label>שם הנהג/ת</label><input id="kmDriver" value="${esc(c.driver || S.name || '')}"></div>
+    </div>
+    <label>צילום מד הק"מ (מומלץ – יצורף כעמוד נוסף)</label>
+    <div class="row"><button class="btn sec" id="kmCam">📷 צילום</button><button class="btn sec" id="kmPick">📁 תמונה</button></div>
+    <input type="file" id="kmCamIn" accept="image/*" capture="environment" class="hidden"><input type="file" id="kmPickIn" accept="image/*" class="hidden">
+    <div class="receipts" id="kmPhotoBox"></div>
+  </div>
+  <div class="card">
+    <button class="btn sec block" id="kmPreview" style="margin-top:0">👁️ תצוגה מקדימה</button>
+    <label style="display:flex;align-items:center;color:var(--ink);font-size:15px;margin-top:14px"><input type="checkbox" id="kmOk">הפרטים נכונים ואני מאשר/ת לחתום</label>
+    <button class="btn ok block" id="kmSign" disabled>✍️ חתימה והכנה לשליחה</button>
+  </div>`;
+  const photo = async f => { if (!f) return; spin(true, 'מעבד תמונה…'); await nextFrame(); try { KM.photo = await canvasBlob(await blobCanvas(f, 1800), 'image/jpeg', 0.85); } catch { toast('לא הצלחתי לעבד את התמונה'); } spin(false); drawPhoto(); };
+  const drawPhoto = () => {
+    $('kmPhotoBox').innerHTML = KM.photo ? `<div class="rc" style="background-image:url(${URL.createObjectURL(KM.photo)})"><button class="del">✕</button></div>` : '';
+    const d = $('kmPhotoBox').querySelector('.del'); if (d) d.onclick = () => { KM.photo = null; drawPhoto(); };
+  };
+  $('kmCam').onclick = () => $('kmCamIn').click(); $('kmPick').onclick = () => $('kmPickIn').click();
+  $('kmCamIn').onchange = ev => { photo(ev.target.files[0]); ev.target.value = ''; };
+  $('kmPickIn').onchange = ev => { photo(ev.target.files[0]); ev.target.value = ''; };
+  $('kmOk').onchange = () => $('kmSign').disabled = !$('kmOk').checked;
+  $('kmPreview').onclick = async () => {
+    spin(true, 'מכין תצוגה מקדימה…'); await nextFrame();
+    try { const {svg} = await kmRender(false); await openViewer(-1, {blob: new Blob([svg], {type: 'image/svg+xml'})}, 'דוח ק"מ – תצוגה מקדימה'); }
+    catch (e) { console.error(e); alert('שגיאה: ' + e.message); }
+    spin(false);
+  };
+  $('kmSign').onclick = kmSignAndSend;
+  if (!$('review').classList.contains('on')) pushLayer('review', hideReview);
+  $('review').classList.add('on'); $('review').scrollTop = 0;
+}
+function kmValues() {
+  const v = {km: $('kmKm').value.trim(), date: $('kmDate').value.trim(), carType: $('kmType').value.trim(), plate: $('kmPlate').value.trim(),
+    holder: $('kmHolder').value.trim(), driver: $('kmDriver').value.trim()};
+  if (v.km && /^\d+$/.test(v.km)) v.km = Number(v.km).toLocaleString('en-US');
+  S.car = {type: v.carType, plate: v.plate, holder: v.holder, driver: v.driver}; saveSettingsObj(); // remember for next year
+  return v;
+}
+async function kmRender(signed) {
+  const t = await DB.get('files', 'kmTemplate'); if (!t) throw new Error('חסר טופס הוורד (הגדרות)');
+  const model = DocxForm.parse(PizZip, await t.blob.arrayBuffer()), v = kmValues();
+  if (signed) {
+    const sig = await DB.get('files', 'signature'); if (!sig) throw new Error('חסרה חתימה (הגדרות)');
+    const bmp = await loadBitmap(sig.blob), h = 46, w = Math.min(190, h * bmp.width / bmp.height);
+    v.signature = {src: 'data:image/png;base64,' + await blobB64(sig.blob), w, h: w * bmp.height / bmp.width};
+  }
+  DocxForm.fill(model, v, KM.year);
+  return DocxForm.toSvg(model);
+}
+async function kmPdf() {
+  const {svg, width, height} = await kmRender(true);
+  const img = new Image(); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg); await img.decode();
+  const k = 2.5, c = ImgProc.mkCanvas(Math.round(width * k), Math.round(height * k)), x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.scale(k, k); x.drawImage(img, 0, 0, width, height);
+  const {PDFDocument} = PDFLib, pdf = await PDFDocument.create(), A4 = [595.28, 841.89];
+  const pic = await pdf.embedJpg(await (await canvasBlob(c, 'image/jpeg', 0.92)).arrayBuffer());
+  pdf.addPage(A4).drawImage(pic, {x: 0, y: 0, width: A4[0], height: A4[1]});
+  if (KM.photo) {
+    const ph = await pdf.embedJpg(await KM.photo.arrayBuffer()), M = 36, s = Math.min((A4[0] - 2 * M) / ph.width, (A4[1] - 2 * M) / ph.height);
+    pdf.addPage(A4).drawImage(ph, {x: (A4[0] - ph.width * s) / 2, y: (A4[1] - ph.height * s) / 2, width: ph.width * s, height: ph.height * s});
+  }
+  pdf.setTitle(`קריאת מד ק"מ לסוף שנה ${KM.year} – ${S.name || ''}`); pdf.setAuthor(S.name || ''); pdf.setCreator('הוצאות אישיות ' + VERSION);
+  return new Blob([await pdf.save()], {type: 'application/pdf'});
+}
+async function kmSignAndSend() {
+  const v = kmValues();
+  if (!v.km) return toast('יש להזין קריאת מד ק"מ');
+  spin(true, 'חותם ומכין PDF…'); await nextFrame();
+  let file;
+  try {
+    const n = (S.name || 'עובד').replace(/[\\/:*?"<>|]/g, '').trim().replace(/\s+/g, '_');
+    file = new File([await kmPdf()], `קריאת_מד_קמ_${KM.year}_${n}.pdf`, {type: 'application/pdf'});
+  } catch (e) { console.error(e); spin(false); return alert('שגיאה: ' + e.message); }
+  spin(false);
+  const to = S.kmEmail || S.acctEmail;
+  const subject = `קריאת מד ק"מ לסוף שנה ${KM.year} – ${S.name} – רכב ${v.plate}`;
+  const body = `שלום,\n\nמצורף טופס קריאת מד הק"מ לסוף שנת ${KM.year}, ממולא וחתום.\nקריאה: ${v.km} ק"מ (${v.date}), רכב ${v.carType} ${v.plate}.\n\nתודה,\n${S.name}`;
+  $('rvTitle').textContent = 'שליחת דוח הק"מ';
+  $('rvBody').innerHTML = `
+  <div class="banner ok">✓ הטופס נחתם: <bdi>${esc(file.name)}</bdi></div>
+  <div class="card">
+    <div class="muted">נמען</div><div style="margin:4px 0 10px"><b dir="ltr">${esc(to || '—')}</b></div>
+    <div class="muted">נושא</div><div style="margin:4px 0 10px">${esc(subject)}</div>
+    ${NATIVE ? '<button class="btn block" id="kmEmail">✉️ פתיחת מייל עם הקובץ</button>' : ''}
+    <button class="btn ${NATIVE ? 'sec' : ''} block" id="kmShare">📤 ${NATIVE ? 'שיתוף לאפליקציה אחרת' : 'שליחה / שיתוף'}</button>
+    <button class="btn sec block" id="kmDl">⬇️ שמירת הקובץ</button>
+  </div>
+  <button class="btn ok block" id="kmMark">✓ סימון כנשלח</button>`;
+  const files = [file];
+  if ($('kmEmail')) $('kmEmail').onclick = async () => { try { await nativeEmail(files, subject, body); } catch (e) { alert('לא נמצאה אפליקציית מייל: ' + (e.message || e)); } };
+  $('kmShare').onclick = async () => {
+    try { await navigator.clipboard.writeText(to || ''); } catch {}
+    try {
+      if (NATIVE) await nativeShare([{blob: file, name: file.name}], subject, body);
+      else if (navigator.canShare && navigator.canShare({files})) await navigator.share({files, title: subject, text: body});
+      else downloadBlob(file, file.name);
+    } catch (e) { if (!/cancel|abort/i.test(String(e.message || e.name))) toast('השיתוף נכשל'); }
+  };
+  $('kmDl').onclick = () => downloadBlob(file, file.name);
+  $('kmMark').onclick = async () => {
+    S.kmSent = S.kmSent || {}; S.kmSent[KM.year] = {at: Date.now(), km: String(v.km).replace(/,/g, '')};
+    await saveSettingsObj(); scheduleLocalNags();
+    if (!closeLayer('review')) hideReview(); renderExpenses(); toast('דוח הק"מ סומן כנשלח ✓');
+  };
+}
+
 /* ---------------- settings ---------------- */
 async function renderSettings() {
   $('sName').value = S.name; $('sRole').value = S.role; $('sManager').value = S.manager; $('sCompany').value = S.company;
   $('sAcctEmail').value = S.acctEmail; $('sAcctName').value = S.acctName; $('sNotes').value = S.notes;
   $('sCloth').value = S.clothingBudget || '';
+  $('sCarType').value = S.car?.type || ''; $('sCarPlate').value = S.car?.plate || ''; $('sKmEmail').value = S.kmEmail || '';
+  DB.get('files', 'kmTemplate').then(t => { $('kmTplStatus').innerHTML = t ? `✓ ${esc(t.name || 'טופס.docx')}` : 'לא הועלה טופס.'; });
   renderClothSettings();
   renderCats(); renderTiers(); renderLnag();
   $('lnagCard').classList.toggle('hidden', !NATIVE);
@@ -1008,6 +1150,8 @@ function readSettingsForm() {
   S.name = $('sName').value.trim(); S.role = $('sRole').value.trim(); S.manager = $('sManager').value.trim(); S.company = $('sCompany').value.trim();
   S.acctEmail = $('sAcctEmail').value.trim(); S.acctName = $('sAcctName').value.trim(); S.notes = $('sNotes').value.trim();
   S.clothingBudget = Number($('sCloth').value) || 0;
+  S.car = Object.assign(S.car || {}, {type: $('sCarType').value.trim(), plate: $('sCarPlate').value.trim()});
+  S.kmEmail = $('sKmEmail').value.trim();
   const rows = [...document.querySelectorAll('#tierList .catrow')];
   if (rows.length) S.ashalTiers = rows.map(r => { const [a, b] = r.querySelectorAll('input'); return {upTo: a.value === '' ? null : Number(a.value), amount: Number(b.value) || 0}; });
 }
@@ -1032,6 +1176,17 @@ $('btnSaveSettings').onclick = async () => {
   await saveSettingsObj(); toast('ההגדרות נשמרו ✓');
 };
 
+// yearly odometer form (Word)
+$('btnKmTpl').onclick = () => $('kmTplFile').click();
+$('kmTplFile').onchange = async ev => {
+  const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
+  try {
+    const model = DocxForm.parse(PizZip, await f.arrayBuffer()), fields = DocxForm.fieldsOf(model);
+    if (!fields.includes('km')) throw new Error('לא נמצא בטופס שדה "קריאת מד ק\"מ:"');
+    await DB.put('files', {id: 'kmTemplate', blob: f, type: f.type || 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', name: f.name});
+    $('kmTplStatus').innerHTML = `✓ ${esc(f.name)}`; toast(`✓ הטופס נשמר (${fields.length} שדות)`);
+  } catch (e) { console.error(e); alert('הקובץ לא זוהה כטופס ק"מ: ' + e.message); }
+};
 // template (accounting's Excel form)
 $('btnTplUpload').onclick = () => $('tplFile').click();
 $('tplFile').onchange = async ev => {
@@ -1188,7 +1343,8 @@ async function scheduleLocalNags(force) {
     if (pend.notifications?.length) await NP.LocalNotifications.cancel({notifications: pend.notifications.map(n => ({id: n.id}))});
     const periods = cfg.on ? pendingPeriods() : [];
     const cs = clothingStatus(), clothOn = cfg.cloth !== false && cs.budget > 0 && cs.left > 0;
-    if (!periods.length && !clothOn) { cfg.next = null; await saveSettingsObj(); renderLnag(); return; }
+    const ky = kmYear(), kmOn = cfg.km !== false && kmHasCar() && !kmSentFor(ky);
+    if (!periods.length && !clothOn && !kmOn) { cfg.next = null; await saveSettingsObj(); renderLnag(); return; }
     let perm = await NP.LocalNotifications.checkPermissions();
     if (perm.display !== 'granted') perm = await NP.LocalNotifications.requestPermissions();
     if (perm.display !== 'granted') { cfg.denied = true; renderLnag(); return; }
@@ -1231,6 +1387,15 @@ async function scheduleLocalNags(force) {
       }
     }
     if (list.length) await NP.LocalNotifications.schedule({notifications: list});
+    if (kmOn) { // 31.12 and the first days of January, until the odometer report is marked sent
+      let id = 6000;
+      for (const t of [new Date(ky, 11, 31, 12), new Date(ky + 1, 0, 1, 10), new Date(ky + 1, 0, 2, 9), new Date(ky + 1, 0, 4, 9), new Date(ky + 1, 0, 6, 9), new Date(ky + 1, 0, 9, 9), new Date(ky + 1, 0, 13, 9)]) {
+        if (t.getTime() <= now) continue;
+        list.push({id: id++, channelId: LN_CHANNEL, smallIcon: 'ic_stat_receipt', extra: {go: 'km'},
+          title: `קריאת מד ק"מ לסוף שנת ${ky}`, body: 'יש לדווח להנהלת החשבונות את קריאת מד הק"מ נכון ל-31.12. לחץ למילוי.',
+          schedule: {at: t, allowWhileIdle: true}});
+      }
+    }
     list.sort((a, b) => a.schedule.at - b.schedule.at);
     cfg.next = list[0]?.schedule.at.getTime() || null; cfg.count = list.length;
   } catch (e) { console.warn('local nags', e); cfg.err = String(e.message || e); }
@@ -1239,7 +1404,7 @@ async function scheduleLocalNags(force) {
 function renderLnag() {
   if (!NATIVE || !$('lnagStatus')) return;
   const c = S.lnag || {}, pend = pendingPeriods();
-  $('lnagOn').checked = c.on !== false; $('lnagInterval').value = String(c.interval || 2); $('lnagCloth').checked = c.cloth !== false;
+  $('lnagOn').checked = c.on !== false; $('lnagInterval').value = String(c.interval || 2); $('lnagCloth').checked = c.cloth !== false; $('lnagKm').checked = c.km !== false;
   $('lnagStatus').innerHTML = c.on === false ? '<div class="muted" style="margin:8px 0">כבוי</div>'
     : c.denied ? '<div class="banner" style="margin:8px 0">⚠️ אין הרשאה להתראות – אפשר אותה בהגדרות האפליקציה בטלפון</div>'
     : c.exact === false ? '<div class="banner" style="margin:8px 0">⚠️ ההתראות עלולות להגיע באיחור: חסרה ההרשאה "שעונים מעוררים ותזכורות". לחץ "דיוק בשעה ⏰" והפעל אותה.</div>'
@@ -1248,9 +1413,10 @@ function renderLnag() {
 }
 if (NATIVE) {
   NP.LocalNotifications.createChannel({id: LN_CHANNEL, name: 'תזכורות הגשת דוח', description: 'מה-25 לחודש עד שהדוח נשלח', importance: 4, visibility: 1, vibration: true}).catch(() => {});
-  NP.LocalNotifications.addListener('localNotificationActionPerformed', ev => goTab(ev?.notification?.extra?.go === 'expenses' ? 'expenses' : 'report'));
+  NP.LocalNotifications.addListener('localNotificationActionPerformed', ev => { const g = ev?.notification?.extra?.go; goTab(g === 'expenses' ? 'expenses' : 'report'); if (g === 'km') setTimeout(openKm, 400); });
   NP.App.addListener('resume', () => { renderExpenses(); checkAppUpdate(); scheduleLocalNags(); setTimeout(askIfSent, 400); });
 }
+$('lnagKm').onchange = () => { S.lnag = Object.assign(S.lnag || {}, {km: $('lnagKm').checked}); scheduleLocalNags(true); };
 $('lnagCloth').onchange = () => { S.lnag = Object.assign(S.lnag || {}, {cloth: $('lnagCloth').checked}); scheduleLocalNags(true); };
 $('lnagOn').onchange = () => { S.lnag = Object.assign(S.lnag || {}, {on: $('lnagOn').checked}); scheduleLocalNags(true); };
 $('lnagInterval').onchange = () => { S.lnag = Object.assign(S.lnag || {}, {interval: Number($('lnagInterval').value)}); scheduleLocalNags(true); };
