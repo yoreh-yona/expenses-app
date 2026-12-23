@@ -208,7 +208,7 @@ code{background:#eef1f5;padding:1px 5px;border-radius:5px;font-size:12px;directi
       <button class="btn sec block" id="btnKmTpl">העלאת טופס Word</button>
       <input type="file" id="kmTplFile" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="hidden">
       <label>מייל לשליחת דוח הק"מ (ריק = מייל הנהלת החשבונות)</label><input id="sKmEmail" type="email" dir="ltr">
-      <div class="muted" style="margin-top:6px">הטופס של שנה אחת משמש גם לשנים הבאות – התאריכים והשנה מתעדכנים אוטומטית. תזכורת מגיעה ב-31.12 ובתחילת ינואר, עד שהדוח מסומן "נשלח" (רק אם הוגדר רכב).</div>
+      <div class="muted" style="margin-top:6px">הטופס של שנה אחת משמש גם לשנים הבאות – התאריכים והשנה מתעדכנים אוטומטית. תזכורת מגיעה ב-30.12 בערב, ב-31.12 בבוקר ובתחילת ינואר, עד שהדוח מסומן "נשלח" (רק אם הוגדר רכב).</div>
     </div>
     <div class="card">
       <h2>קובץ הדוח של הנהלת החשבונות</h2>
@@ -239,7 +239,7 @@ code{background:#eef1f5;padding:1px 5px;border-radius:5px;font-size:12px;directi
       <label>תדירות</label>
       <select id="lnagInterval"><option value="1">כל שעה</option><option value="2">כל שעתיים</option><option value="3">כל 3 שעות</option></select>
       <label style="display:flex;align-items:center;color:var(--ink);font-size:15px;margin-top:10px"><input type="checkbox" id="lnagCloth" checked>תזכורת ניצול תקציב ביגוד (בדצמבר, פעם בשבוע, אם נשארה יתרה)</label>
-      <label style="display:flex;align-items:center;color:var(--ink);font-size:15px;margin-top:6px"><input type="checkbox" id="lnagKm" checked>תזכורת דוח ק"מ שנתי (31.12 ותחילת ינואר)</label>
+      <label style="display:flex;align-items:center;color:var(--ink);font-size:15px;margin-top:6px"><input type="checkbox" id="lnagKm" checked>תזכורת דוח ק"מ שנתי (30.12 בערב, 31.12 בבוקר ותחילת ינואר)</label>
       <div class="row" style="margin-top:10px"><button class="btn sec" id="lnagTest">התראת בדיקה</button><button class="btn sec" id="lnagExact">דיוק בשעה ⏰</button></div>
       <div class="muted" style="margin-top:8px">אם ההתראות מאחרות: הגדרות הטלפון ← אפליקציות ← הוצאות ← סוללה ← "ללא הגבלה".</div>
     </div>

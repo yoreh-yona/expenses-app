@@ -1,4 +1,4 @@
-const CACHE = 'expenses-v2.4.0';
+const CACHE = 'expenses-v2.4.1';
 const ASSETS = ['./', 'index.html', 'app.js', 'manifest.json', 'xlsx-fill.js', 'docx-form.js', 'imgproc.js',
   'vendor/pizzip.min.js', 'vendor/exceljs.min.js', 'vendor/pdf-lib.min.js', 'vendor/pdf.min.js', 'vendor/pdf.worker.min.js', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/wfi.png', 'whatsnew.json'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS.map(u => new Request(u, {cache: 'no-cache'}))))); self.skipWaiting(); });

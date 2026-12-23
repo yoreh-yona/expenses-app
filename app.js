@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '2.4.0';
+const VERSION = '2.4.1';
 const CUTOFF_DAY = 25;
 const HEB_MONTHS = ['ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר'];
 
@@ -1389,11 +1389,14 @@ async function scheduleLocalNags(force) {
     if (list.length) await NP.LocalNotifications.schedule({notifications: list});
     if (kmOn) { // 31.12 and the first days of January, until the odometer report is marked sent
       let id = 6000;
-      for (const t of [new Date(ky, 11, 31, 12), new Date(ky + 1, 0, 1, 10), new Date(ky + 1, 0, 2, 9), new Date(ky + 1, 0, 4, 9), new Date(ky + 1, 0, 6, 9), new Date(ky + 1, 0, 9, 9), new Date(ky + 1, 0, 13, 9)]) {
+      const kmMsgs = [
+        [new Date(ky, 11, 30, 18), `מחר 31.12 – קריאת מד ק"מ`, 'מחר יש לרשום את קריאת מד הק"מ ברכב (נכון ל-31.12) ולשלוח להנהלת החשבונות.'],
+        [new Date(ky, 11, 31, 8), `היום 31.12 – קריאת מד ק"מ`, 'צלם את מד הק"מ ומלא את הדוח באפליקציה. לחץ למילוי.']];
+      for (const t of [new Date(ky + 1, 0, 1, 10), new Date(ky + 1, 0, 2, 9), new Date(ky + 1, 0, 4, 9), new Date(ky + 1, 0, 6, 9), new Date(ky + 1, 0, 9, 9), new Date(ky + 1, 0, 13, 9)])
+        kmMsgs.push([t, `קריאת מד ק"מ לסוף שנת ${ky} – עוד לא נשלח`, 'יש לדווח להנהלת החשבונות את קריאת מד הק"מ נכון ל-31.12. לחץ למילוי.']);
+      for (const [t, title, body] of kmMsgs) {
         if (t.getTime() <= now) continue;
-        list.push({id: id++, channelId: LN_CHANNEL, smallIcon: 'ic_stat_receipt', extra: {go: 'km'},
-          title: `קריאת מד ק"מ לסוף שנת ${ky}`, body: 'יש לדווח להנהלת החשבונות את קריאת מד הק"מ נכון ל-31.12. לחץ למילוי.',
-          schedule: {at: t, allowWhileIdle: true}});
+        list.push({id: id++, channelId: LN_CHANNEL, smallIcon: 'ic_stat_receipt', extra: {go: 'km'}, title, body, schedule: {at: t, allowWhileIdle: true}});
       }
     }
     list.sort((a, b) => a.schedule.at - b.schedule.at);
