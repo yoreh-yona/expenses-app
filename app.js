@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '2.4.1';
+const VERSION = '2.4.2';
 const CUTOFF_DAY = 25;
 const HEB_MONTHS = ['ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר'];
 
@@ -122,6 +122,9 @@ function downloadBlob(blob, name) {
 }
 
 /* ---------------- state ---------------- */
+// actions that arrive before the data is loaded (e.g. tapping a notification starts the app) wait for boot
+let BOOTED = false; const AFTER_BOOT = [];
+const whenBooted = fn => { if (BOOTED) fn(); else AFTER_BOOT.push(fn); };
 let S = null;      // settings
 let EXP = [];      // expenses
 async function loadSettings() {
@@ -170,6 +173,7 @@ function show(v) {
   window.scrollTo(0, 0);
 }
 async function goTab(v) {
+  if (!BOOTED) return whenBooted(() => goTab(v));
   if ($('view-settings').classList.contains('on')) { readSettingsForm(); await saveSettingsObj(); }
   const onHome = $('view-expenses').classList.contains('on');
   if (v === 'expenses') { if (!closeLayer('tab')) show('expenses'); return; }
@@ -1416,8 +1420,8 @@ function renderLnag() {
 }
 if (NATIVE) {
   NP.LocalNotifications.createChannel({id: LN_CHANNEL, name: 'תזכורות הגשת דוח', description: 'מה-25 לחודש עד שהדוח נשלח', importance: 4, visibility: 1, vibration: true}).catch(() => {});
-  NP.LocalNotifications.addListener('localNotificationActionPerformed', ev => { const g = ev?.notification?.extra?.go; goTab(g === 'expenses' ? 'expenses' : 'report'); if (g === 'km') setTimeout(openKm, 400); });
-  NP.App.addListener('resume', () => { renderExpenses(); checkAppUpdate(); scheduleLocalNags(); setTimeout(askIfSent, 400); });
+  NP.LocalNotifications.addListener('localNotificationActionPerformed', ev => whenBooted(() => { const g = ev?.notification?.extra?.go; goTab(g === 'expenses' ? 'expenses' : 'report'); if (g === 'km') setTimeout(openKm, 400); }));
+  NP.App.addListener('resume', () => whenBooted(() => { renderExpenses(); checkAppUpdate(); scheduleLocalNags(); setTimeout(askIfSent, 400); }));
 }
 $('lnagKm').onchange = () => { S.lnag = Object.assign(S.lnag || {}, {km: $('lnagKm').checked}); scheduleLocalNags(true); };
 $('lnagCloth').onchange = () => { S.lnag = Object.assign(S.lnag || {}, {cloth: $('lnagCloth').checked}); scheduleLocalNags(true); };
@@ -1484,6 +1488,8 @@ async function whatsNew() {
     await DB.open(); await loadSettings(); await loadExpenses();
     try { await navigator.storage?.persist?.(); } catch {}
     renderExpenses();
+    BOOTED = true;
+    for (const fn of AFTER_BOOT.splice(0)) { try { fn(); } catch (e) { console.error(e); } }
     if (NATIVE) { scheduleLocalNags(); checkAppUpdate(); }
     setTimeout(whatsNew, 600);
     setTimeout(askIfSent, 900);
